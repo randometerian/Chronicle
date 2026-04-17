@@ -1,5 +1,9 @@
 # Chronicle
 
+## Install
+```bash
+npm i
+```
 ## Launch
 
 ```bash
