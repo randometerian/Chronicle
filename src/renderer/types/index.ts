@@ -2,7 +2,7 @@
 // CORE TYPES — Chronicle App
 // ============================================================
 
-export type AppMode = 'fully_automated' | 'playable'
+export type AppMode = 'fully_automated' | 'playable' | 'companion'
 
 export type CharacterClass =
   | 'Barbarian' | 'Bard' | 'Cleric' | 'Druid' | 'Fighter'
@@ -294,6 +294,8 @@ export interface Campaign {
 // ────────────────────────────────────────────────────────────
 // AI CONFIG
 // ────────────────────────────────────────────────────────────
+export type AIProvider = 'local' | 'openai' | 'anthropic' | 'custom'
+
 export interface AIConfig {
   endpoint: string         // e.g. http://localhost:8080/v1/chat/completions
   model: string            // model name the server expects
@@ -301,6 +303,8 @@ export interface AIConfig {
   temperature: number      // 0.1 - 1.5
   maxResponseTokens: number
   systemPromptAdditions?: string  // custom instructions
+  apiProvider?: AIProvider        // which backend type
+  apiKey?: string                 // cloud API key (stored locally only)
 }
 
 // ────────────────────────────────────────────────────────────

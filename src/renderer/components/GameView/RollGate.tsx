@@ -216,7 +216,8 @@ export default function RollGate({ rollRequest, campaign, onResolved }: Props) {
       setPendingRoll(null)
       onResolved()
     } else {
-      // AI generates the outcome
+      // AI generates the outcome — always use fresh campaign snapshot
+      const freshCampaignForRoll = useStore.getState().activeCampaign ?? campaign
       setPendingRoll(null)
       setGenerating(true)
 
@@ -234,49 +235,51 @@ export default function RollGate({ rollRequest, campaign, onResolved }: Props) {
         let accumulated = ''
 
         const response = await resolveRollConsequence(
-          campaign,
+          freshCampaignForRoll,
           rollRequest,
           result,
           null,
           (chunk) => {
             accumulated += chunk
-            const display = accumulated.replace(/\[ROLL_REQUEST\][\s\S]*?\[\/ROLL_REQUEST\]/g, '').replace(/\[NPC_REGISTER\][\s\S]*?(\[\/NPC_REGISTER\]|$)/g, '').trimEnd()
+            const display = accumulated
+              .replace(/\[ROLL_REQUEST\][\s\S]*?\[\/ROLL_REQUEST\]/g, '')
+              .replace(/\[NPC_REGISTER\][\s\S]*?(\[\/NPC_REGISTER\]|$)/g, '')
+              .trimEnd()
             updateNarrativeEntry(entryId, { content: display, isStreaming: true })
           }
         )
 
-        const finalContent = response.content || accumulated.replace(/\[ROLL_REQUEST\][\s\S]*?\[\/ROLL_REQUEST\]/g, '').replace(/\[NPC_REGISTER\][\s\S]*?\[\/NPC_REGISTER\]/g, '').trimEnd()
-        updateNarrativeEntry(entryId, {
-          content: finalContent,
-          isStreaming: false,
-        })
+        const finalContent = response.content ||
+          accumulated
+            .replace(/\[ROLL_REQUEST\][\s\S]*?\[\/ROLL_REQUEST\]/g, '')
+            .replace(/\[NPC_REGISTER\][\s\S]*?\[\/NPC_REGISTER\]/g, '')
+            .trimEnd()
+        updateNarrativeEntry(entryId, { content: finalContent, isStreaming: false })
 
-        // Auto-register any new NPCs introduced during roll consequence
         if (response.npcRegistrations && response.npcRegistrations.length > 0) {
-          const freshCampaign = useStore.getState().activeCampaign
-          if (freshCampaign) {
+          const latestCampaign = useStore.getState().activeCampaign
+          if (latestCampaign) {
             const { addCharacter, addNarrativeEntry: addEntry } = useStore.getState()
             for (const reg of response.npcRegistrations) {
               if (!reg.name) continue
-              const exists = freshCampaign.characters.some(
+              const exists = latestCampaign.characters.some(
                 c => c.name.toLowerCase() === reg.name.toLowerCase()
               )
               if (exists) continue
-              const npc = createBlankCharacter({
+              addCharacter(createBlankCharacter({
                 name: reg.name,
                 occupation: reg.occupation,
                 factions: reg.faction && reg.faction !== 'None' ? [reg.faction] : [],
                 appearance: reg.appearance,
                 npcTier: reg.tier,
                 firstEncounter: reg.disposition
-                  ? `Met during session ${freshCampaign.worldState.sessionNumber}. Disposition: ${reg.disposition}`
-                  : `Met during session ${freshCampaign.worldState.sessionNumber}`,
+                  ? `Met during session ${latestCampaign.worldState.sessionNumber}. Disposition: ${reg.disposition}`
+                  : `Met during session ${latestCampaign.worldState.sessionNumber}`,
                 isPlayerCharacter: false,
                 isMainCharacter: false,
-              })
-              addCharacter(npc)
+              }))
               addEntry({
-                id: crypto.randomUUID(),
+                id: uuidv4(),
                 type: 'system',
                 content: `NPC card created: ${reg.name}${reg.occupation ? ` — ${reg.occupation}` : ''}`,
                 timestamp: Date.now(),
@@ -284,17 +287,17 @@ export default function RollGate({ rollRequest, campaign, onResolved }: Props) {
             }
           }
         }
-      } catch (e) {
+      } catch {
         const { updateNarrativeEntry } = useStore.getState()
         updateNarrativeEntry(entryId, {
           content: '[AI connection error during roll resolution]',
           isStreaming: false,
           type: 'system',
         })
+      } finally {
+        setGenerating(false)
+        onResolved()
       }
-
-      setGenerating(false)
-      onResolved()
     }
   }
 

@@ -4,6 +4,8 @@ import { useStore } from './store/useStore'
 import MainMenu from './components/MainMenu/MainMenu'
 import CampaignSetup from './components/Setup/CampaignSetup'
 import GameView from './components/GameView/GameView'
+import CompanionSetup from './components/Companion/CompanionSetup'
+import CompanionView from './components/Companion/CompanionView'
 import SettingsModal from './components/Shared/SettingsModal'
 import DevPanel from './components/Dev/DevPanel'
 
@@ -46,6 +48,8 @@ export default function App() {
           <Route path="/" element={<MainMenu />} />
           <Route path="/setup" element={<CampaignSetup />} />
           <Route path="/game/:campaignId" element={<GameView />} />
+          <Route path="/companion-setup" element={<CompanionSetup />} />
+          <Route path="/companion/:campaignId" element={<CompanionView />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
         <SettingsModal />

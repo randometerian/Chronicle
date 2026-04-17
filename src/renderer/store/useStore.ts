@@ -98,6 +98,7 @@ interface Store {
   // Actions — UI
   setSelectedCharacter: (id: string | null) => void
   setShowCharacterCard: (show: boolean) => void
+  setAiConnected: (v: boolean) => void
   setGenerating: (v: boolean) => void
   setError: (err: string | null) => void
 }
@@ -294,17 +295,33 @@ export const useStore = create<Store>()(
     checkAIConnection: async () => {
       try {
         const config = get().aiConfig
+        // Route through main process to avoid CORS — renderer can't fetch cross-origin
         const result = await window.electronAPI.aiComplete(
           config.endpoint,
           JSON.stringify({
             model: config.model,
-            max_tokens: 5,
+            max_tokens: 1,
             messages: [{ role: 'user', content: 'Hi' }],
+            stream: false,
           })
         )
-        const connected = result.success
-        set(state => { state.isAiConnected = connected })
-        return connected
+        if (!result.success) {
+          // Treat OOM/memory errors as connected — server is reachable
+          const isResourceError = result.error && (
+            result.error.includes('system memory') ||
+            result.error.includes('out of memory') ||
+            result.error.includes('OOM') ||
+            result.error.includes('ENOMEM')
+          )
+          if (isResourceError) {
+            set(state => { state.isAiConnected = true })
+            return true
+          }
+          set(state => { state.isAiConnected = false })
+          return false
+        }
+        set(state => { state.isAiConnected = true })
+        return true
       } catch {
         set(state => { state.isAiConnected = false })
         return false
@@ -331,6 +348,9 @@ export const useStore = create<Store>()(
     },
     setShowCharacterCard: (show) => {
       set(state => { state.showCharacterCard = show })
+    },
+    setAiConnected: (v) => {
+      set(state => { state.isAiConnected = v })
     },
     setGenerating: (v) => {
       set(state => { state.isGenerating = v })

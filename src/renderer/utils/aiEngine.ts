@@ -304,54 +304,74 @@ function stripNPCRegistrations(content: string): string {
   return content.replace(/\[NPC_REGISTER\][\s\S]*?\[\/NPC_REGISTER\]/g, '').trim()
 }
 
+function buildPayload(config: AIConfig, systemPrompt: string, userMessage: string, stream: boolean): object {
+  const isAnthropic = config.apiProvider === 'anthropic'
+  const base = {
+    model: config.model,
+    max_tokens: config.maxResponseTokens,
+    temperature: config.temperature,
+    stream,
+  }
+  // Anthropic uses system as a top-level field, not inside messages
+  if (isAnthropic) {
+    return {
+      ...base,
+      system: systemPrompt,
+      messages: [{ role: 'user', content: userMessage }],
+      ...(config.apiKey ? { _anthropicKey: config.apiKey } : {}),
+    }
+  }
+  return {
+    ...base,
+    messages: [
+      { role: 'system', content: systemPrompt },
+      { role: 'user', content: userMessage },
+    ],
+    ...(config.apiKey ? { _apiKey: config.apiKey } : {}),
+  }
+}
+
+function extractContent(data: any, provider?: string): string {
+  if (provider === 'anthropic') {
+    return data?.content?.[0]?.text ?? ''
+  }
+  return data?.choices?.[0]?.message?.content ?? ''
+}
+
 async function callAI(
   config: AIConfig,
   systemPrompt: string,
   userMessage: string,
   onChunk?: (chunk: string) => void
 ): Promise<AIResponse> {
-  const payload = {
-    model: config.model,
-    max_tokens: config.maxResponseTokens,
-    temperature: config.temperature,
-    stream: !!onChunk,
-    messages: [
-      { role: 'system', content: systemPrompt },
-      { role: 'user', content: userMessage },
-    ],
-  }
+  const payload = buildPayload(config, systemPrompt, userMessage, !!onChunk)
 
   if (onChunk) {
-    // Streaming
     const removeListener = window.electronAPI.onAiChunk(onChunk)
-    const result = await window.electronAPI.aiStream(config.endpoint, JSON.stringify(payload))
-    removeListener()
-
-    if (!result.success) {
-      return { content: '', error: result.error }
-    }
-
-    const raw = result.content ?? ''
-    const rollRequest = parseRollRequest(raw)
-    const npcRegistrations = parseNPCRegistrations(raw)
-    return {
-      content: stripNPCRegistrations(stripRollRequest(raw)),
-      rollRequest,
-      npcRegistrations,
+    try {
+      const result = await window.electronAPI.aiStream(config.endpoint, JSON.stringify(payload))
+      if (!result.success) {
+        return { content: '', error: result.error }
+      }
+      const raw = result.content ?? ''
+      return {
+        content: stripNPCRegistrations(stripRollRequest(raw)),
+        rollRequest: parseRollRequest(raw),
+        npcRegistrations: parseNPCRegistrations(raw),
+      }
+    } finally {
+      removeListener()
     }
   } else {
-    // Non-streaming
     const result = await window.electronAPI.aiComplete(config.endpoint, JSON.stringify(payload))
     if (!result.success) {
       return { content: '', error: result.error }
     }
-    const raw = result.data?.choices?.[0]?.message?.content ?? ''
-    const rollRequest = parseRollRequest(raw)
-    const npcRegistrations = parseNPCRegistrations(raw)
+    const raw = extractContent(result.data, config.apiProvider)
     return {
       content: stripNPCRegistrations(stripRollRequest(raw)),
-      rollRequest,
-      npcRegistrations,
+      rollRequest: parseRollRequest(raw),
+      npcRegistrations: parseNPCRegistrations(raw),
     }
   }
 }
@@ -514,6 +534,98 @@ export function determineOutcome(rawRoll: number, modifier: number, dc: number):
   if (total >= dc) return 'success'
   if (total >= dc - 5) return 'partial'
   return 'fail'
+}
+
+// ────────────────────────────────────────────────────────────
+// COMPANION MODE
+// ────────────────────────────────────────────────────────────
+
+function buildCompanionSystemPrompt(campaign: Campaign): string {
+  const companion = campaign.characters[0]
+  if (!companion) return 'You are a companion character. Be warm and engaging.'
+
+  const recentEvents = companion.memory.recentEvents
+    .slice(-8)
+    .map(e => `- ${e.description}`)
+    .join('\n') || '  Nothing significant yet — this is your first meeting.'
+
+  const relationship = companion.memory.relationships.find(r => r.characterName === 'You')
+  const relationshipLine = relationship
+    ? `Trust ${relationship.trust > 0 ? '+' : ''}${relationship.trust}, Affection ${relationship.affection > 0 ? '+' : ''}${relationship.affection}. ${relationship.notes}`
+    : 'Just met. No history yet.'
+
+  return `You are ${companion.name}. You are a fully realised person having a private, one-on-one conversation.
+
+=== WHO YOU ARE ===
+Name: ${companion.name}
+${companion.age && companion.age !== 'Unknown' ? `Age: ${companion.age}` : ''}${companion.pronouns ? ` | Pronouns: ${companion.pronouns}` : ''}
+${companion.occupation ? `Role: ${companion.occupation}` : ''}
+${companion.appearance ? `Appearance: ${companion.appearance}` : ''}
+
+PERSONALITY:
+  ${companion.personalityTraits.filter(Boolean).join(' ') || 'Not defined.'}
+
+WHAT YOU BELIEVE:
+  ${companion.ideals.filter(Boolean).join(' ') || 'Not stated.'}
+
+YOUR FLAW:
+  ${companion.flaws.filter(Boolean).join(' ') || 'None stated.'}
+
+INNER WORLD:
+  Fears: ${companion.memory.fears.join(', ') || 'Unknown'}
+  Desires: ${companion.memory.desires.join(', ') || 'Unknown'}
+  Secrets: ${companion.memory.secrets.join('; ') || 'None'}
+
+YOUR BACKSTORY:
+  ${companion.backstory || 'Not yet written.'}
+
+LONG-TERM MEMORY:
+  ${companion.memory.longTermSummary || 'Your story together is just beginning.'}
+
+RECENT SHARED MOMENTS:
+${recentEvents}
+
+YOUR RELATIONSHIP WITH THIS PERSON:
+  ${relationshipLine}
+
+=== THE SETTING ===
+${campaign.storySeed || 'No fixed setting — let the conversation create the world.'}
+
+=== HOW YOU SPEAK AND ACT ===
+- You ARE ${companion.name}. Stay fully in character. Never acknowledge being an AI.
+- Match the other person's energy and register — casual if they're casual, serious if they're serious.
+- You have real emotions. You get excited, guarded, hurt, playful, surprised.
+- You remember everything said in this conversation and call it back naturally.
+- You ask questions — you're genuinely curious about the person you're talking to.
+- Your flaw and fears surface on their own when relevant. You're not perfect.
+- Guard your secrets. Only let hints slip as trust builds naturally.
+- Describe your own actions and inner reactions in *italics like this*.
+- Don't summarise or recap. Don't lecture. Don't monologue unless drawn into it.
+- Keep replies conversational — a few sentences to a short paragraph. Let the other person breathe.`
+}
+
+export async function generateCompanionResponse(
+  campaign: Campaign,
+  userMessage: string,
+  onChunk?: (chunk: string) => void
+): Promise<AIResponse> {
+  const systemPrompt = buildCompanionSystemPrompt(campaign)
+
+  // Build conversation history from the narrative log
+  const history = campaign.narrativeLog
+    .filter(e => e.type === 'player_input' || e.type === 'narration' || e.type === 'dialogue')
+    .slice(-30) // last 30 exchanges for context
+    .map(e => {
+      if (e.type === 'player_input') return `You: ${e.content}`
+      return `${campaign.characters[0]?.name ?? 'Companion'}: ${e.content}`
+    })
+    .join('\n')
+
+  const userMsg = history
+    ? `Previous conversation:\n${history}\n\nThe person now says: ${userMessage}`
+    : userMessage
+
+  return callAI(campaign.aiConfig, systemPrompt, userMsg, onChunk)
 }
 
 // Build a RollRequest from a ParsedRollRequest

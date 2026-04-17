@@ -64,66 +64,71 @@ export default function GameView() {
   }, [activeCampaign])
 
   const handleGenerateScene = async (playerInput: string | null) => {
-    if (!activeCampaign || isGenerating) return
+    // Always read fresh from store — the closure's activeCampaign may be stale
+    const campaign = useStore.getState().activeCampaign
+    if (!campaign || isGenerating) return
 
     setGenerating(true)
     setStreamingContent('')
 
-    // Create a streaming entry
     const entryId = uuidv4()
-    const streamingEntry: NarrativeEntry = {
+    addNarrativeEntry({
       id: entryId,
       type: 'narration',
       content: '',
       timestamp: Date.now(),
       isStreaming: true,
-    }
-    addNarrativeEntry(streamingEntry)
+    })
 
     let accumulated = ''
 
     try {
       const response = await generateNextScene(
-        activeCampaign,
+        campaign,
         playerInput,
         (chunk) => {
           accumulated += chunk
-          // Feed raw accumulated to the progress bar (includes ROLL_REQUEST tokens)
           setStreamingContent(accumulated)
-          // Strip roll request block from live display so it never flashes on screen
-          const display = accumulated.replace(/\[ROLL_REQUEST\][\s\S]*?\[\/ROLL_REQUEST\]/g, '').replace(/\[NPC_REGISTER\][\s\S]*?(\[\/NPC_REGISTER\]|$)/g, '').trimEnd()
-          updateNarrativeEntry(entryId, {
-            content: display,
-            isStreaming: true,
-          })
+          const display = accumulated
+            .replace(/\[ROLL_REQUEST\][\s\S]*?\[\/ROLL_REQUEST\]/g, '')
+            .replace(/\[NPC_REGISTER\][\s\S]*?(\[\/NPC_REGISTER\]|$)/g, '')
+            .trimEnd()
+          updateNarrativeEntry(entryId, { content: display, isStreaming: true })
         }
       )
 
-      // Finalize — prefer the fully-processed response content, fall back to stripped accumulated
-      const finalContent = response.content || accumulated.replace(/\[ROLL_REQUEST\][\s\S]*?\[\/ROLL_REQUEST\]/g, '').replace(/\[NPC_REGISTER\][\s\S]*?\[\/NPC_REGISTER\]/g, '').trimEnd()
-      updateNarrativeEntry(entryId, {
-        content: finalContent,
-        isStreaming: false,
-      })
+      if (response.error) {
+        updateNarrativeEntry(entryId, {
+          content: `[AI error — ${response.error}]`,
+          isStreaming: false,
+          type: 'system',
+        })
+        return
+      }
 
-      // If there's a roll request, set it as pending
+      const finalContent = response.content ||
+        accumulated
+          .replace(/\[ROLL_REQUEST\][\s\S]*?\[\/ROLL_REQUEST\]/g, '')
+          .replace(/\[NPC_REGISTER\][\s\S]*?\[\/NPC_REGISTER\]/g, '')
+          .trimEnd()
+      updateNarrativeEntry(entryId, { content: finalContent, isStreaming: false })
+
+      // Pull fresh campaign state after the await — characters may have been added
+      const freshCampaign = useStore.getState().activeCampaign
+      if (!freshCampaign) return
+
       if (response.rollRequest) {
-        const campaign = useStore.getState().activeCampaign
-        if (!campaign) return
-
-        const char = campaign.characters.find(
+        const char = freshCampaign.characters.find(
           c => c.name.toLowerCase() === response.rollRequest!.characterName.toLowerCase()
-        ) ?? campaign.characters[0]
+        ) ?? freshCampaign.characters[0]
 
         if (char) {
           const rollReq = buildRollRequest(
             response.rollRequest,
             char.id,
-            campaign.worldState.sessionNumber
+            freshCampaign.worldState.sessionNumber
           )
           setPendingRoll(rollReq)
-
-          // Add a roll request narrative entry
           addNarrativeEntry({
             id: uuidv4(),
             type: 'roll_request',
@@ -136,53 +141,44 @@ export default function GameView() {
         }
       }
 
-      // Auto-register new NPCs from the AI response
       if (response.npcRegistrations && response.npcRegistrations.length > 0) {
-        const campaign = useStore.getState().activeCampaign
-        if (campaign) {
-          const { addCharacter } = useStore.getState()
-          for (const reg of response.npcRegistrations) {
-            if (!reg.name) continue
-            // Don't duplicate — check if already exists by name
-            const exists = campaign.characters.some(
-              c => c.name.toLowerCase() === reg.name.toLowerCase()
-            )
-            if (exists) continue
-
-            const npc = createBlankCharacter({
-              name: reg.name,
-              occupation: reg.occupation,
-              factions: reg.faction && reg.faction !== 'None' ? [reg.faction] : [],
-              appearance: reg.appearance,
-              npcTier: reg.tier,
-              firstEncounter: reg.disposition
-                ? `Met during session ${campaign.worldState.sessionNumber}. Initial disposition: ${reg.disposition}`
-                : `Met during session ${campaign.worldState.sessionNumber}`,
-              isPlayerCharacter: false,
-              isMainCharacter: false,
-            })
-            addCharacter(npc)
-
-            // Add a subtle system note to the narrative log
-            addNarrativeEntry({
-              id: uuidv4(),
-              type: 'system',
-              content: `NPC card created: ${reg.name}${reg.occupation ? ` — ${reg.occupation}` : ''}`,
-              timestamp: Date.now(),
-            })
-          }
+        const { addCharacter } = useStore.getState()
+        for (const reg of response.npcRegistrations) {
+          if (!reg.name) continue
+          const exists = freshCampaign.characters.some(
+            c => c.name.toLowerCase() === reg.name.toLowerCase()
+          )
+          if (exists) continue
+          addCharacter(createBlankCharacter({
+            name: reg.name,
+            occupation: reg.occupation,
+            factions: reg.faction && reg.faction !== 'None' ? [reg.faction] : [],
+            appearance: reg.appearance,
+            npcTier: reg.tier,
+            firstEncounter: reg.disposition
+              ? `Met during session ${freshCampaign.worldState.sessionNumber}. Initial disposition: ${reg.disposition}`
+              : `Met during session ${freshCampaign.worldState.sessionNumber}`,
+            isPlayerCharacter: false,
+            isMainCharacter: false,
+          }))
+          addNarrativeEntry({
+            id: uuidv4(),
+            type: 'system',
+            content: `NPC card created: ${reg.name}${reg.occupation ? ` — ${reg.occupation}` : ''}`,
+            timestamp: Date.now(),
+          })
         }
       }
     } catch (err) {
       updateNarrativeEntry(entryId, {
-        content: `[Connection error — make sure your AI server is running at ${activeCampaign.aiConfig.endpoint}]`,
+        content: `[Connection error — make sure your AI server is running at ${campaign.aiConfig.endpoint}]`,
         isStreaming: false,
         type: 'system',
       })
+    } finally {
+      setGenerating(false)
+      setStreamingContent('')
     }
-
-    setGenerating(false)
-    setStreamingContent('')
   }
 
   const handlePlayerInput = async (text: string) => {

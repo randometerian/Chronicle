@@ -153,26 +153,59 @@ ipcMain.handle('portrait:import', async (_e, characterId: string) => {
   } catch (err) { return { success: false, error: String(err) } }
 })
 
+function buildHeaders(parsedPayload: any): Record<string, string> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+  if (parsedPayload?._apiKey) headers['Authorization'] = `Bearer ${parsedPayload._apiKey}`
+  if (parsedPayload?._anthropicKey) {
+    headers['x-api-key'] = parsedPayload._anthropicKey
+    headers['anthropic-version'] = '2023-06-01'
+  }
+  return headers
+}
+
+function stripInternalKeys(payload: any): any {
+  const { _apiKey, _anthropicKey, ...rest } = payload
+  return rest
+}
+
 ipcMain.handle('ai:complete', async (_e, endpoint: string, payload: string) => {
   try {
-    const response = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: payload,
-    })
-    if (!response.ok) return { success: false, error: `HTTP ${response.status}: ${await response.text()}` }
+    const parsed = JSON.parse(payload)
+    const headers = buildHeaders(parsed)
+    const body = JSON.stringify(stripInternalKeys(parsed))
+    const controller = new AbortController()
+    const timeout = setTimeout(() => controller.abort(), 30000)
+    const response = await fetch(endpoint, { method: 'POST', headers, body, signal: controller.signal })
+    clearTimeout(timeout)
+    if (!response.ok) {
+      const body = await response.text().catch(() => '')
+      return { success: false, error: `HTTP ${response.status}: ${body}` }
+    }
     return { success: true, data: await response.json() }
-  } catch (err) { return { success: false, error: `Cannot connect to AI server at ${endpoint}. Is llama.cpp running?` } }
+  } catch (err: any) {
+    if (err?.name === 'AbortError') return { success: false, error: `Request timed out — AI server at ${endpoint} did not respond in 30s` }
+    return { success: false, error: `Cannot connect to ${endpoint}: ${err?.message ?? String(err)}` }
+  }
 })
 
 ipcMain.handle('ai:stream', async (event, endpoint: string, payload: string) => {
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), 300000)
   try {
+    const parsed = JSON.parse(payload)
+    const headers = buildHeaders(parsed)
+    const body = JSON.stringify(stripInternalKeys(parsed))
     const response = await fetch(endpoint, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: payload,
+      headers,
+      body,
+      signal: controller.signal,
     })
-    if (!response.ok) return { success: false, error: `HTTP ${response.status}` }
+    clearTimeout(timeout)
+    if (!response.ok) {
+      const body = await response.text().catch(() => '')
+      return { success: false, error: `HTTP ${response.status}: ${body}` }
+    }
     const reader = response.body?.getReader()
     if (!reader) return { success: false, error: 'No response body' }
     const decoder = new TextDecoder()
@@ -186,12 +219,22 @@ ipcMain.handle('ai:stream', async (event, endpoint: string, payload: string) => 
         if (json === '[DONE]') continue
         try {
           const delta = JSON.parse(json)?.choices?.[0]?.delta?.content ?? ''
-          if (delta) { fullContent += delta; event.sender.send('ai:stream:chunk', delta) }
+          if (delta) {
+            fullContent += delta
+            // Guard against sending to a destroyed window
+            if (!event.sender.isDestroyed()) {
+              event.sender.send('ai:stream:chunk', delta)
+            }
+          }
         } catch {}
       }
     }
     return { success: true, content: fullContent }
-  } catch (err) { return { success: false, error: String(err) } }
+  } catch (err: any) {
+    clearTimeout(timeout)
+    if (err?.name === 'AbortError') return { success: false, error: 'Stream timed out — AI server stopped responding' }
+    return { success: false, error: String(err) }
+  }
 })
 
 ipcMain.handle('models:browse-folder', async () => {
