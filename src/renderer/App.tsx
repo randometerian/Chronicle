@@ -7,6 +7,7 @@ import GameView from './components/GameView/GameView'
 import CompanionSetup from './components/Companion/CompanionSetup'
 import CompanionView from './components/Companion/CompanionView'
 import SettingsModal from './components/Shared/SettingsModal'
+import UpdateBanner from './components/Shared/UpdateBanner'
 import DevPanel from './components/Dev/DevPanel'
 
 declare global {
@@ -29,6 +30,9 @@ declare global {
       listModels: (folderPath: string) => Promise<{ success: boolean; models: any[]; error?: string }>
       startServer: (modelPath: string, port?: number) => Promise<{ success: boolean; error?: string }>
       stopServer: () => Promise<{ success: boolean }>
+      onUpdateAvailable: (callback: () => void) => () => void
+      onUpdateDownloaded: (callback: () => void) => () => void
+      installUpdate: () => Promise<void>
     }
   }
 }
@@ -52,6 +56,7 @@ export default function App() {
           <Route path="/companion/:campaignId" element={<CompanionView />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
+        <UpdateBanner />
         <SettingsModal />
         <DevPanel />
       </div>

@@ -1,7 +1,34 @@
+# Dependencies
 node_modules/
+
+# Build output
 dist/
 dist-electron/
 release/
-package-lock.json
-*.gguf
+squashfs-root/
+
+# Generated icons (derived from source logo at build/icons/1024x1024.png)
+build/icons/16x16.png
+build/icons/32x32.png
+build/icons/48x48.png
+build/icons/64x64.png
+build/icons/128x128.png
+build/icons/256x256.png
+build/icons/512x512.png
+
+# TypeScript
+*.tsbuildinfo
+
+# Environment
 .env
+.env.local
+.env.*.local
+
+# Large model files
+*.gguf
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

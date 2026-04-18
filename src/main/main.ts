@@ -3,6 +3,7 @@ import { join } from 'path'
 import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, unlinkSync, statSync } from 'fs'
 import { homedir, cpus } from 'os'
 import { spawn } from 'child_process'
+import { autoUpdater } from 'electron-updater'
 
 // ── Linux / Arch GPU fix ──────────────────────────────────────────────────────
 // On Arch Linux (and many other Linux distros with Mesa/Wayland), Electron's GPU
@@ -16,6 +17,8 @@ app.commandLine.appendSwitch('no-sandbox')
 // ─────────────────────────────────────────────────────────────────────────────
 
 const isDev = process.env.NODE_ENV === 'development'
+
+let mainWindow: BrowserWindow | null = null
 
 const DATA_DIR = join(homedir(), '.chronicle')
 const CAMPAIGNS_DIR = join(DATA_DIR, 'campaigns')
@@ -41,7 +44,7 @@ async function findViteUrl(maxAttempts = 40): Promise<string> {
 }
 
 function createWindow() {
-  const win = new BrowserWindow({
+  mainWindow = new BrowserWindow({
     width: 1600,
     height: 1000,
     minWidth: 1200,
@@ -62,6 +65,8 @@ function createWindow() {
     show: false,
   })
 
+  const win = mainWindow
+
   if (isDev) {
     findViteUrl()
       .then((url) => {
@@ -75,8 +80,21 @@ function createWindow() {
         win.show()
       })
   } else {
-    win.once('ready-to-show', () => win.show())
+    win.once('ready-to-show', () => {
+      win.show()
+      autoUpdater.checkForUpdatesAndNotify()
+    })
     win.loadFile(join(__dirname, '../dist/index.html'))
+  }
+
+  if (!isDev) {
+    autoUpdater.on('update-available', () => {
+      win.webContents.send('updater:update-available')
+    })
+
+    autoUpdater.on('update-downloaded', () => {
+      win.webContents.send('updater:update-downloaded')
+    })
   }
 
   return win
@@ -383,4 +401,8 @@ ipcMain.handle('ollama:status', async () => {
   } catch {
     return { running: false }
   }
+})
+
+ipcMain.handle('updater:install', () => {
+  autoUpdater.quitAndInstall()
 })

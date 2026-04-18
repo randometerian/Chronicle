@@ -13,6 +13,7 @@
     "build:electron": "node build-electron.mjs"
   },
   "dependencies": {
+    "electron-updater": "^6.3.0",
     "framer-motion": "^11.0.0",
     "immer": "^10.0.0",
     "lucide-react": "^0.400.0",
@@ -47,8 +48,15 @@
     "directories": {
       "output": "release"
     },
+    "publish": {
+      "provider": "github",
+      "owner": "randometerian",
+      "repo": "Chronicle"
+    },
     "linux": {
-      "target": "AppImage"
+      "target": "AppImage",
+      "icon": "build/icons",
+      "category": "Game"
     },
     "mac": {
       "target": "dmg"

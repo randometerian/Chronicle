@@ -33,4 +33,17 @@ contextBridge.exposeInMainWorld('electronAPI', {
   listModels: (folderPath: string) => ipcRenderer.invoke('models:list', folderPath),
   startServer: (modelPath: string, port?: number) => ipcRenderer.invoke('ai:start-server', modelPath, port),
   stopServer: () => ipcRenderer.invoke('ai:stop-server'),
+
+  // Auto-updater
+  onUpdateAvailable: (callback: () => void) => {
+    const listener = () => callback()
+    ipcRenderer.on('updater:update-available', listener)
+    return () => ipcRenderer.removeListener('updater:update-available', listener)
+  },
+  onUpdateDownloaded: (callback: () => void) => {
+    const listener = () => callback()
+    ipcRenderer.on('updater:update-downloaded', listener)
+    return () => ipcRenderer.removeListener('updater:update-downloaded', listener)
+  },
+  installUpdate: () => ipcRenderer.invoke('updater:install'),
 })
